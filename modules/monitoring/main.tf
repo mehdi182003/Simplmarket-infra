@@ -137,6 +137,10 @@ resource "azurerm_monitor_scheduled_query_rules_alert_v2" "journaux" {
   action {
     action_groups = [azurerm_monitor_action_group.equipe.id]
   }
+
+  # Les tables interrogées (AppRequests) n'existent qu'une fois Application Insights relié à l'espace ; avant,
+  # Azure répond « The workspace could not be found ».
+  depends_on = [azurerm_application_insights.principal]
 }
 
 # Service mesuré (cours 1) : prévenu tôt si un environnement a été oublié allumé.
