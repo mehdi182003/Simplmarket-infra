@@ -23,7 +23,9 @@ resource "azurerm_application_insights" "principal" {
 }
 
 # Disponibilité vue de l'extérieur : depuis 2 villes, toutes les 15 minutes, le site doit répondre 200 sur
-# /api/marque, qui traverse tout le chemin (Traefik, nginx, API, PostgreSQL), avec un certificat valide.
+# /api/info, avec un certificat valide. Cette route publique traverse Traefik, nginx et l'API ; la base est
+# couverte aussi, car un pod d'API ne reçoit du trafic que si sa sonde /ready joint PostgreSQL et Redis.
+# (/api/marque demande un compte connecté depuis l'ajout des comptes clients : elle répond 401.)
 resource "azurerm_application_insights_standard_web_test" "disponibilite" {
   name                    = "disponibilite-site"
   resource_group_name     = var.groupe
@@ -39,7 +41,7 @@ resource "azurerm_application_insights_standard_web_test" "disponibilite" {
   tags          = var.tags
 
   request {
-    url = "https://${var.domaine}/api/marque"
+    url = "https://${var.domaine}/api/info"
   }
 
   validation_rules {
