@@ -389,13 +389,14 @@ Toutes envoient un e-mail par le groupe d'actions `ag-simplmarket` :
 
 | Alerte | Type | Condition | Gravité |
 |---|---|---|---|
-| `site-indisponible` | Métrique (test de disponibilité standard) | Depuis Amsterdam et Paris, toutes les 15 minutes, `https://…/api/marque` doit répondre 200 avec un certificat valide plus de 7 jours. L'alerte se déclenche si une ville échoue | 1 |
+| `site-indisponible` | Métrique (test de disponibilité standard) | Depuis Amsterdam et Paris, toutes les 15 minutes, `https://…/api/info` doit répondre 200 avec un certificat valide plus de 7 jours. L'alerte se déclenche si une ville échoue | 1 |
 | `erreurs-5xx` | Requête sur les journaux (Application Insights) | Plus de 5 réponses HTTP 5xx de l'API en 5 minutes | 2 |
 | `latence-elevee` | Requête sur les journaux | Temps de réponse moyen de l'API au-dessus de 2 s sur 5 minutes | 3 |
 | `budget-simplmarket` | Budget Cost Management | 50 %, 80 % et 100 % des 10 $ mensuels | – |
 
-Le test de disponibilité appelle `/api/marque` : cette route traverse toute la chaîne (Load Balancer, Traefik,
-nginx, API, PostgreSQL), alors que la page d'accueil ne testerait que nginx.
+Le test de disponibilité appelle `/api/info` : cette route publique traverse toute la chaîne (Load Balancer,
+Traefik, nginx, API), alors que la page d'accueil ne testerait que nginx. La base est couverte aussi : un pod d'API ne
+reçoit du trafic que si sa sonde `/ready` joint PostgreSQL et Redis ; sinon nginx répond une erreur et le test échoue.
 
 ### Tableau de bord
 
@@ -516,6 +517,10 @@ Choix qui font baisser la facture :
 | Alertes sur journaux impossibles en `belgiumcentral` | Règles créées en `francecentral`, qui interrogent l'espace belge |
 | Après chaque redémarrage, Traefik passait le fichier du certificat en 660 et l'ignorait | `fsGroupChangePolicy: OnRootMismatch` et stratégie `Recreate` |
 | Le pare-feu du coffre aurait bloqué Terraform depuis les runners GitHub, dont les adresses changent | Secrets écrits par Azure Resource Manager (`azapi`), que le pare-feu ne filtre pas |
+| `terraform destroy` arrêté par les secrets du coffre : Resource Manager refuse de supprimer un secret seul (`DeleteNotSupported`), la base restait allumée | Secrets écrits par une action PUT (`azapi_resource_action`), sans rien à supprimer : ils disparaissent avec le coffre ; testé sur un coffre jetable |
+| Déploiement depuis zéro : la règle de collecte et les alertes sur journaux refusées (« workspace could not be found ») car créées quelques secondes après l'espace Log Analytics | Elles attendent désormais le cluster et Application Insights (`depends_on`) |
+| 2 décembre : PostgreSQL B1ms refusé partout (plus de capacité en Belgique, taille refusée ailleurs) ; seule la taille General Purpose D2ds_v5, 10 fois plus chère, était disponible | Infra gardée en place et création de la base retentée toutes les 15 minutes ; B1ms accepté le 4 décembre |
+| L'ajout des comptes clients dans l'application : `/api/marque` répond 401, le test de disponibilité aurait déclenché l'alerte | Test déplacé sur `/api/info`, route publique ; la base reste vérifiée par la sonde `/ready` des pods |
 | Un cluster oublié allumé pendant 12 jours (environ 50 $) | Budget avec alertes, et règle d'équipe : `terraform destroy` à la fin de chaque séance |
 
 ### Enseignements

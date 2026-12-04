@@ -107,6 +107,9 @@ resource "azurerm_monitor_data_collection_rule" "conteneurs" {
   location            = var.region
   tags                = var.tags
 
+  # Un espace Log Analytics tout juste créé est refusé (InvalidPayload) : la règle attend le cluster, créé en 7 min.
+  depends_on = [azurerm_kubernetes_cluster.principal]
+
   destinations {
     log_analytics {
       name                  = "journaux"
