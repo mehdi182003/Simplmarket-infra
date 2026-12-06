@@ -71,7 +71,7 @@ cp terraform.tfvars.example terraform.tfvars   # puis le compléter : abonnement
 
 ```bash
 terraform init
-terraform apply -var-file=prod.tfvars     # environ 12 min
+terraform apply -var-file=prod.tfvars     # environ 25 min, dont 20 pour PostgreSQL
 terraform output                          # URL du site, registre, cluster, lien du tableau de bord…
 ```
 
