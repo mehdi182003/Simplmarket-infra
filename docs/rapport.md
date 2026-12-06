@@ -22,6 +22,11 @@ chat : « rédige la newsletter de novembre », « audite notre site », « pré
 sociaux ou reporting. L'agent produit le livrable, puis un agent de **relecture** le vérifie. Le profil de la marque
 (cible, ton, concurrents) sert de contexte à chaque agent. Un livrable **approuvé** par l'utilisateur est archivé.
 
+Chaque client a un **compte** (e-mail et mot de passe) et un espace isolé. Il peut aussi joindre des images à ses
+demandes, publier sur les réseaux sociaux, préparer des campagnes publicitaires, centraliser ses messages et suivre
+sa consommation. Ces connecteurs (Google, Meta, LinkedIn, TikTok, Stripe…) ne s'activent qu'avec leurs propres clés
+d'API : ils restent désactivés dans le déploiement du projet.
+
 Les agents appellent le modèle Gemini (offre gratuite). Une tâche dure de 10 secondes à plusieurs minutes : elle ne
 peut donc pas être traitée pendant la requête HTTP. L'API la met en file, et des **workers** l'exécutent étape par
 étape, en enregistrant chaque étape dans la base. Cette contrainte structure toute l'architecture.
@@ -90,7 +95,7 @@ jusqu'à ce que le livrable soit prêt. Quand l'utilisateur l'approuve, l'API le
 | Stockage | Type | Contenu | Niveau d'accès | Réplication | Cycle de vie |
 |---|---|---|---|---|---|
 | **PostgreSQL flexible** | base relationnelle (bloc géré par Azure) | tâches, étapes des agents, profil de marque | lecture et écriture permanentes | LRS, sauvegardes 7 jours | restauration à un instant donné sur 7 jours |
-| **Blob `livrables`** | objet | livrables approuvés (Markdown) | Hot → Cool → Cold | **ZRS** | Cool à 30 jours, Cold à 90 jours, suppression à 365 jours ; corbeille de 7 jours |
+| **Blob `livrables`** | objet | livrables approuvés (Markdown), images des clients (préfixe `medias/`) | Hot → Cool → Cold | **ZRS** | Cool à 30 jours, Cold à 90 jours, suppression à 365 jours ; corbeille de 7 jours |
 | Disques managés de Redis et Traefik | bloc | file ARQ (AOF), certificat Let's Encrypt | – | **ZRS** | supprimés avec le cluster |
 | Azure Container Registry | objet (couches d'images) | images `simplmarket-backend` et `simplmarket-frontend` | – | LRS (Basic) | une image par commit |
 | Blob du state Terraform | objet | `prod.tfstate` | – | LRS, versionné | versions gardées 30 jours |
@@ -102,7 +107,9 @@ jusqu'à ce que le livrable soit prêt. Quand l'utilisateur l'approuve, l'API le
   quand plusieurs pods démarrent ensemble). Un livrable approuvé, lui, est écrit une fois et presque jamais relu :
   un stockage objet coûte moins cher et sait le faire vieillir.
 - **Cycle de vie du Blob.** Après un mois, un livrable n'est plus consulté. Il passe en Cool (stockage moins cher,
-  lecture facturée), puis en Cold, puis est supprimé au bout d'un an. Le niveau Archive n'existe pas en ZRS.
+  lecture facturée), puis en Cold, puis est supprimé au bout d'un an. Le niveau Archive n'existe pas en ZRS. Les
+  images des clients, rangées sous `medias/` dans le même conteneur, suivent la même règle ; une règle propre à ce
+  préfixe serait à ajouter s'il fallait les garder plus d'un an.
 - **Réplication ZRS pour le Blob et les disques.** Les nœuds AKS sont répartis sur 3 zones. Si une zone tombe, un pod
   redémarre dans une autre et doit y retrouver son disque, ce que seul ZRS permet. Les archives survivent aussi à la
   perte d'une zone. ZRS coûte environ 25 % de plus que LRS, soit quelques centimes ici. Le GRS (seconde région)
@@ -235,10 +242,19 @@ Les NSG s'appliquent au point de terminaison privé, car les stratégies réseau
 
 ### Stratégie de gestion des branches
 
-**GitHub Flow** dans les deux dépôts : `main` est toujours déployable et **protégée**. Aucun push direct n'y est
-possible. Chaque changement part d'une branche (`feature/`, `fix/`, `docs/`) et passe par une pull request, qui ne peut
-être fusionnée que si les vérifications de la CI sont vertes. Les messages de commit suivent la convention
-*Conventional Commits* (`feat(infra): …`, `fix(k8s): …`, `docs: …`), ce qui garde un historique lisible.
+**GitHub Flow** dans les deux dépôts : `main` est toujours déployable. Chaque changement part d'une branche
+(`feature/`, `fix/`, `docs/`) et passe par une pull request, fusionnée seulement quand les vérifications de la CI sont
+vertes.
+
+- **Dépôt de l'infrastructure** : `main` est **protégée**. Pull request obligatoire, `terraform` et `secrets` verts,
+  règle appliquée aussi aux administrateurs : aucun push direct n'est possible.
+- **Dépôt de l'application** : il est privé, sur un compte GitHub gratuit, qui ne permet pas de protéger une branche.
+  La même règle y est appliquée par l'équipe : depuis la mise en place de la CI, les 8 changements de `main` sont
+  arrivés par pull request (#1 à #7, puis #9), toutes avec leurs vérifications vertes.
+
+Les messages de commit décrivent le changement. Le dépôt de l'infrastructure suit la convention *Conventional
+Commits* (`feat: …`, `fix(monitoring): …`, `docs: …`) ; celui de l'application l'utilise pour le déploiement
+(`ci: …`, `feat(k8s): …`) et des phrases explicites pour les fonctionnalités (« Photos des clients dans Blob Storage »).
 
 ![Pipelines](diagrammes/pipelines.drawio.svg)
 
@@ -248,7 +264,7 @@ possible. Chaque changement part d'une branche (`feature/`, `fix/`, `docs/`) et 
 
 | Job | Déclenchement | Rôle |
 |---|---|---|
-| `backend` | push et pull request | 20 tests `pytest`, sans réseau |
+| `backend` | push et pull request | 189 tests `pytest`, sans réseau |
 | `frontend` | idem | `npm ci` et `npm run build` (TypeScript vérifié) |
 | `chart` | idem | `helm lint` et rendu du chart |
 | `images` | pull request | `docker build` des deux images |
@@ -341,7 +357,7 @@ Simplmarket-infra/
 |---|---|---|---|
 | Kubelet d'AKS (identité managée du cluster) | AcrPull | le registre | Tirer les images, sans mot de passe |
 | `id-simplmarket-app` (identité managée de l'application) | Key Vault Secrets User | le coffre | Lire les 3 secrets, rien d'autre |
-| `id-simplmarket-app` | Storage Blob Data Contributor | **le seul conteneur** `livrables` | Archiver les livrables, sans accès au reste du compte |
+| `id-simplmarket-app` | Storage Blob Data Contributor | **le seul conteneur** `livrables` | Archiver les livrables et les images des clients, sans accès au reste du compte |
 | `id-github-simplmarket` (pipelines) | Contributor | abonnement | Créer et modifier les ressources |
 | `id-github-simplmarket` | Role Based Access Control Administrator, **sous condition** | abonnement | Ne peut attribuer ou retirer que les 3 rôles ci-dessus |
 | `id-github-simplmarket` | Storage Blob Data Contributor | compte du state | Lire et écrire le state |
@@ -471,6 +487,9 @@ quelques centimes par mois. Pour ce projet, l'estimation est la suivante :
 - une semaine allumée pour la correction, soit environ 33 $ ;
 - total : environ **41 $** sur les 100 $ du crédit étudiant.
 
+En pratique, un cluster oublié allumé pendant 12 jours a coûté environ 50 $ de plus (section 9) : c'est ce qui a
+conduit au budget avec alertes.
+
 Choix qui font baisser la facture :
 - plan de contrôle AKS gratuit ;
 - plus petite VM autorisée ;
@@ -491,7 +510,8 @@ Choix qui font baisser la facture :
 | Un seul nœud hors des pics, Traefik en un seul réplica | Site coupé environ 2 à 3 minutes si la VM tombe, le temps qu'une autre soit créée | 2 nœuds en permanence et 2 réplicas de Traefik | +76 $/mois |
 | PostgreSQL sans haute disponibilité | La perte de la zone de la base arrête l'application ; restauration depuis les sauvegardes | Niveau General Purpose avec HA multi-zones | +130 $/mois |
 | Redis dans le cluster, un seul réplica | File indisponible quelques secondes pendant un redémarrage ; les tâches restent dans PostgreSQL | Azure Cache for Redis | +15 $/mois |
-| Site sans authentification | N'importe qui ayant l'adresse peut lancer des agents et consommer le quota gratuit de Gemini | Entra ID (OIDC) devant l'application | ~0 |
+| Inscription libre, sans vérification de l'adresse e-mail (inscriptions limitées par adresse IP) | Plusieurs comptes peuvent consommer le quota gratuit de Gemini | Lien de confirmation envoyé par e-mail | ~0 |
+| Cookie de session sans l'attribut `Secure` (`COOKIE_SECURISE` non activé dans le chart) | Atténué par la redirection vers HTTPS et HSTS, mais le cookie pourrait partir en HTTP lors d'une toute première visite | `COOKIE_SECURISE: "true"` dans `k8s/values.yaml` | 0 |
 | Pas de pare-feu applicatif ni de CDN | Exposition directe aux attaques applicatives | Azure Front Door avec WAF | +35 $/mois |
 | Changement de secret | La nouvelle valeur arrive dans le cluster en 2 minutes, mais les pods doivent redémarrer pour la lire | Lecture du fichier monté à chaque appel | ~0 |
 | Le state contient le mot de passe de la base | Quiconque lit le state lit ce mot de passe (accès limité par Entra ID) | Authentification Entra ID sur PostgreSQL, sans mot de passe | ~0 |
@@ -509,18 +529,12 @@ Choix qui font baisser la facture :
 
 | Difficulté | Solution |
 |---|---|
-| PostgreSQL B1ms refusé (`SkuNotAvailable`) dans 4 régions sur 5 | Bases de test créées en parallèle dans les 5 régions : seule `belgiumcentral` a accepté ; la base y est désormais, avec le cluster |
+| PostgreSQL B1ms refusé (`SkuNotAvailable`) dans 4 régions sur 5, puis plus de capacité en Belgique du 2 au 4 décembre (`RegionalAllocationFailed`) | Base placée en `belgiumcentral`, seule région qui l'accepte. Pendant le manque de capacité, infrastructure gardée en place et création retentée jusqu'à l'accord d'Azure, plutôt qu'une taille 10 fois plus chère |
 | ACR Tasks refusé, Docker absent du poste | Images construites par Docker dans GitHub Actions |
 | Création d'application Entra ID interdite par l'annuaire de l'école | Identité managée fédérée pour GitHub (OIDC) |
-| Sujet OIDC de GitHub contenant les numéros du compte et du dépôt | Identité fédérée créée avec le sujet exact donné par l'erreur d'Azure |
-| Fournisseurs `Microsoft.Insights` et `Microsoft.AlertsManagement` non enregistrés : premier `apply` en échec, puis bloqué | Fournisseurs enregistrés une fois (`az provider register`, annexe A), ressources déjà créées importées dans le state |
+| Fournisseurs `Microsoft.Insights` et `Microsoft.AlertsManagement` non enregistrés : premier `apply` en échec | Fournisseurs enregistrés une fois (`az provider register`, annexe A) |
 | Alertes sur journaux impossibles en `belgiumcentral` | Règles créées en `francecentral`, qui interrogent l'espace belge |
-| Après chaque redémarrage, Traefik passait le fichier du certificat en 660 et l'ignorait | `fsGroupChangePolicy: OnRootMismatch` et stratégie `Recreate` |
-| Le pare-feu du coffre aurait bloqué Terraform depuis les runners GitHub, dont les adresses changent | Secrets écrits par Azure Resource Manager (`azapi`), que le pare-feu ne filtre pas |
-| `terraform destroy` arrêté par les secrets du coffre : Resource Manager refuse de supprimer un secret seul (`DeleteNotSupported`), la base restait allumée | Secrets écrits par une action PUT (`azapi_resource_action`), sans rien à supprimer : ils disparaissent avec le coffre ; testé sur un coffre jetable |
-| Déploiement depuis zéro : la règle de collecte et les alertes sur journaux refusées (« workspace could not be found ») car créées quelques secondes après l'espace Log Analytics | Elles attendent désormais le cluster et Application Insights (`depends_on`) |
-| 2 décembre : PostgreSQL B1ms refusé partout (plus de capacité en Belgique, taille refusée ailleurs) ; seule la taille General Purpose D2ds_v5, 10 fois plus chère, était disponible | Infra gardée en place et création de la base retentée toutes les 15 minutes ; B1ms accepté le 4 décembre |
-| L'ajout des comptes clients dans l'application : `/api/marque` répond 401, le test de disponibilité aurait déclenché l'alerte | Test déplacé sur `/api/info`, route publique ; la base reste vérifiée par la sonde `/ready` des pods |
+| Secrets du coffre : son pare-feu aurait bloqué Terraform depuis GitHub, et Resource Manager refuse de supprimer un secret seul, ce qui bloquait `terraform destroy` | Secrets écrits par une action PUT d'Azure Resource Manager (`azapi`), que le pare-feu ne filtre pas ; ils disparaissent avec le coffre |
 | Un cluster oublié allumé pendant 12 jours (environ 50 $) | Budget avec alertes, et règle d'équipe : `terraform destroy` à la fin de chaque séance |
 
 ### Enseignements
@@ -540,7 +554,7 @@ Choix qui font baisser la facture :
 
 ### Améliorations envisagées
 
-1. Authentification des utilisateurs (Entra ID) devant le site.
+1. Confirmation de l'adresse e-mail à l'inscription, et cookie de session réservé au HTTPS.
 2. PostgreSQL authentifié par l'identité managée, pour supprimer le dernier mot de passe.
 3. Azure Front Door (WAF, CDN) et nom de domaine propre.
 4. Container Apps pour comparer le coût réel avec AKS, grâce à la mise à zéro hors des heures d'usage.
