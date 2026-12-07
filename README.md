@@ -46,7 +46,8 @@ ce soit. Remplacer `<suffixe>` par le sien et reporter le nom du compte dans `ba
 ```bash
 az group create -n rg-simplmarket-tfstate -l belgiumcentral --tags owner=<vous> project=simplmarket environment=prod
 az storage account create -n sttfsimplmarket<suffixe> -g rg-simplmarket-tfstate --sku Standard_LRS \
-  --allow-shared-key-access false --allow-blob-public-access false --min-tls-version TLS1_2
+  --allow-shared-key-access false --allow-blob-public-access false --min-tls-version TLS1_2 \
+  --tags owner=<vous> project=simplmarket environment=prod
 az storage account blob-service-properties update -n sttfsimplmarket<suffixe> -g rg-simplmarket-tfstate \
   --enable-versioning true --enable-delete-retention true --delete-retention-days 30
 az storage container create -n tfstate --account-name sttfsimplmarket<suffixe> --auth-mode login

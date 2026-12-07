@@ -6,8 +6,8 @@ Projet de Cloud Computing, Junia, décembre 2026.
 |---|---|
 | Dépôt de l'application | <https://github.com/galile0-24/Simplmarket> |
 | Dépôt de l'infrastructure (ce dépôt) | <https://github.com/mehdi182003/Simplmarket-infra> |
-| Application en ligne | <https://simplmarket-wolxoj.belgiumcentral.cloudapp.azure.com> |
-| Abonnement | Azure for Students, région `belgiumcentral` |
+| Application en ligne | <https://simplmarket-xm8piq.belgiumcentral.cloudapp.azure.com> |
+| Abonnement | Azure for Students, région `belgiumcentral` (PostgreSQL en `spaincentral`) ; redéployé le 7 décembre sur un second abonnement (section 9) |
 
 Les schémas sont des fichiers draw.io (`docs/diagrammes/*.drawio.svg`). Ils s'affichent comme des images et s'ouvrent
 tels quels dans draw.io pour être modifiés.
@@ -47,12 +47,17 @@ peut donc pas être traitée pendant la requête HTTP. L'API la met en file, et 
 
 Elles ont été mesurées en déployant, et expliquent plusieurs choix :
 
-- **5 régions autorisées** : `francecentral`, `switzerlandnorth`, `belgiumcentral`, `italynorth`, `austriaeast`.
+- **5 régions autorisées, qui changent d'un abonnement à l'autre** : `francecentral`, `switzerlandnorth`,
+  `belgiumcentral`, `italynorth`, `austriaeast` sur le premier ; `belgiumcentral`, `spaincentral`, `denmarkeast`,
+  `italynorth`, `switzerlandnorth` sur celui du redéploiement (section 9).
 - **Machines virtuelles** : ni série B ni ARM. La moins chère avec du quota est `Standard_D2as_v4`, en `belgiumcentral`, dans la limite de 4 vCPU au total.
 - **PostgreSQL Burstable B1ms** : le 21 novembre, il était refusé (`SkuNotAvailable`) dans 4 régions sur 5. Seule `belgiumcentral` l'a accepté.
+  Le 7 décembre, sur le second abonnement, la Belgique n'avait plus de capacité, la Suisse et l'Italie le refusaient :
+  la base est en `spaincentral` (`region_postgres` dans `prod.tfvars`).
 - **ACR Tasks** est refusé : les images sont construites par Docker dans GitHub Actions.
 - **Annuaire de l'école** : il interdit de créer une application Entra ID. Le pipeline utilise donc une identité managée fédérée.
-- **Alertes sur journaux** : le type de ressource n'existe pas en `belgiumcentral`. Ces règles sont placées en `francecentral`.
+- **Alertes sur journaux** : le type de ressource n'existe pas en `belgiumcentral`. Ces règles sont placées dans une
+  autre région autorisée (`region_alertes` dans `prod.tfvars`, aujourd'hui `switzerlandnorth`).
 
 ## 2. Vue d'ensemble de l'architecture
 
@@ -226,11 +231,11 @@ Les NSG s'appliquent au point de terminaison privé, car les stratégies réseau
 
 ### Flux de l'utilisateur jusqu'aux données
 
-1. Le navigateur résout `simplmarket-wolxoj.belgiumcentral.cloudapp.azure.com` vers l'IP publique du Load Balancer et
+1. Le navigateur résout `simplmarket-xm8piq.belgiumcentral.cloudapp.azure.com` vers l'IP publique du Load Balancer et
    ouvre une connexion **HTTPS** (TLS 1.3). Une requête en HTTP est redirigée vers HTTPS.
 2. Le Load Balancer (sonde HTTP `/ping`) envoie la connexion à un nœud sain ; le NSG la laisse entrer sur 443.
 3. **Traefik** termine le TLS (certificat Let's Encrypt) et relaie vers le **frontend**, qui relaie `/api/*` vers l'**api**.
-4. L'api se connecte à PostgreSQL en **TLS** sur `pg-simplmarket-wolxoj.postgres.database.azure.com`. Dans le VNet,
+4. L'api se connecte à PostgreSQL en **TLS** sur `pg-simplmarket-xm8piq-spaincentral.postgres.database.azure.com`. Dans le VNet,
    la zone DNS privée résout ce nom vers l'adresse du **point de terminaison privé** (`10.0.4.4`). Le NSG de
    `snet-donnees` laisse passer le port 5432 depuis `snet-aks`.
 5. Pour archiver un livrable, l'api écrit dans **Blob Storage** par le point de service de `snet-aks`, authentifiée
@@ -488,7 +493,8 @@ quelques centimes par mois. Pour ce projet, l'estimation est la suivante :
 - total : environ **41 $** sur les 100 $ du crédit étudiant.
 
 En pratique, un cluster oublié allumé pendant 12 jours a coûté environ 50 $ de plus (section 9) : c'est ce qui a
-conduit au budget avec alertes.
+conduit au budget avec alertes. Le crédit de l'abonnement du projet a été épuisé le 6 décembre : Azure l'a désactivé,
+et l'environnement a été recréé le 7 décembre sur l'abonnement étudiant d'un autre membre de l'équipe (section 9).
 
 Choix qui font baisser la facture :
 - plan de contrôle AKS gratuit ;
@@ -509,6 +515,7 @@ Choix qui font baisser la facture :
 |---|---|---|---|
 | Un seul nœud hors des pics, Traefik en un seul réplica | Site coupé environ 2 à 3 minutes si la VM tombe, le temps qu'une autre soit créée | 2 nœuds en permanence et 2 réplicas de Traefik | +76 $/mois |
 | PostgreSQL sans haute disponibilité | La perte de la zone de la base arrête l'application ; restauration depuis les sauvegardes | Niveau General Purpose avec HA multi-zones | +130 $/mois |
+| Base en Espagne, cluster en Belgique (depuis le redéploiement du 7 décembre) | Chaque requête vers la base traverse l'Europe : quelques dizaines de millisecondes de plus, et trafic entre régions facturé | Base dans la même région que le cluster dès qu'Azure y a de nouveau de la capacité (`region_postgres` vide) | ~0 |
 | Redis dans le cluster, un seul réplica | File indisponible quelques secondes pendant un redémarrage ; les tâches restent dans PostgreSQL | Azure Cache for Redis | +15 $/mois |
 | Inscription libre, sans vérification de l'adresse e-mail (inscriptions limitées par adresse IP) | Plusieurs comptes peuvent consommer le quota gratuit de Gemini | Lien de confirmation envoyé par e-mail | ~0 |
 | Cookie de session sans l'attribut `Secure` (`COOKIE_SECURISE` non activé dans le chart) | Atténué par la redirection vers HTTPS et HSTS, mais le cookie pourrait partir en HTTP lors d'une toute première visite | `COOKIE_SECURISE: "true"` dans `k8s/values.yaml` | 0 |
@@ -529,13 +536,14 @@ Choix qui font baisser la facture :
 
 | Difficulté | Solution |
 |---|---|
-| PostgreSQL B1ms refusé (`SkuNotAvailable`) dans 4 régions sur 5, puis plus de capacité en Belgique du 2 au 4 décembre (`RegionalAllocationFailed`) | Base placée en `belgiumcentral`, seule région qui l'accepte. Pendant le manque de capacité, infrastructure gardée en place et création retentée jusqu'à l'accord d'Azure, plutôt qu'une taille 10 fois plus chère |
+| PostgreSQL B1ms refusé (`SkuNotAvailable`) dans 4 régions sur 5, puis plus de capacité en Belgique du 2 au 4 décembre (`RegionalAllocationFailed`) | Base placée en `belgiumcentral`, seule région qui l'accepte. Pendant le manque de capacité, infrastructure gardée en place et création retentée jusqu'à l'accord d'Azure, plutôt qu'une taille 10 fois plus chère. Le 7 décembre, même refus en Belgique sur le second abonnement : la région de la base devient un réglage (`region_postgres`), essayé en Suisse et en Italie (refusé) puis en Espagne (accepté), le point de terminaison privé restant dans le VNet belge |
 | ACR Tasks refusé, Docker absent du poste | Images construites par Docker dans GitHub Actions |
 | Création d'application Entra ID interdite par l'annuaire de l'école | Identité managée fédérée pour GitHub (OIDC) |
 | Fournisseurs `Microsoft.Insights` et `Microsoft.AlertsManagement` non enregistrés : premier `apply` en échec | Fournisseurs enregistrés une fois (`az provider register`, annexe A) |
-| Alertes sur journaux impossibles en `belgiumcentral` | Règles créées en `francecentral`, qui interrogent l'espace belge |
+| Alertes sur journaux impossibles en `belgiumcentral` | Règles créées dans une autre région (`francecentral`, puis `switzerlandnorth` sur le second abonnement, qui n'autorise pas la France), qui interrogent l'espace belge |
 | Secrets du coffre : son pare-feu aurait bloqué Terraform depuis GitHub, et Resource Manager refuse de supprimer un secret seul, ce qui bloquait `terraform destroy` | Secrets écrits par une action PUT d'Azure Resource Manager (`azapi`), que le pare-feu ne filtre pas ; ils disparaissent avec le coffre |
 | Un cluster oublié allumé pendant 12 jours (environ 50 $) | Budget avec alertes, et règle d'équipe : `terraform destroy` à la fin de chaque séance |
+| Crédit de l'abonnement épuisé le 6 décembre : Azure désactive l'abonnement, le site et le state deviennent inaccessibles | Environnement recréé le 7 décembre sur l'abonnement étudiant d'un autre membre, en suivant l'annexe A : stockage du state, nouveau suffixe `xm8piq` (les noms globaux restent réservés par les ressources désactivées), un seul `terraform apply`, puis `deploiement/deployer.sh` |
 
 ### Enseignements
 
@@ -568,7 +576,7 @@ Choix qui font baisser la facture :
 |---|---|
 | Dépôt de l'application | <https://github.com/galile0-24/Simplmarket> : code, Dockerfiles, chart Helm, pipeline, `demo/pannes.sh` |
 | Dépôt de l'infrastructure | <https://github.com/mehdi182003/Simplmarket-infra> : Terraform, pipeline, ce rapport, schémas |
-| Application | <https://simplmarket-wolxoj.belgiumcentral.cloudapp.azure.com> |
+| Application | <https://simplmarket-xm8piq.belgiumcentral.cloudapp.azure.com> |
 
 ### A. Déployer depuis zéro
 
@@ -585,7 +593,8 @@ az provider register -n Microsoft.AlertsManagement
 # Stockage du state : privé, sans clé, versionné
 az group create -n rg-simplmarket-tfstate -l belgiumcentral --tags owner=<vous> project=simplmarket environment=prod
 az storage account create -n sttfsimplmarket<suffixe> -g rg-simplmarket-tfstate --sku Standard_LRS \
-  --allow-shared-key-access false --allow-blob-public-access false --min-tls-version TLS1_2
+  --allow-shared-key-access false --allow-blob-public-access false --min-tls-version TLS1_2 \
+  --tags owner=<vous> project=simplmarket environment=prod
 az storage account blob-service-properties update -n sttfsimplmarket<suffixe> -g rg-simplmarket-tfstate \
   --enable-versioning true --enable-delete-retention true --delete-retention-days 30
 az storage container create -n tfstate --account-name sttfsimplmarket<suffixe> --auth-mode login
@@ -600,7 +609,7 @@ Puis reporter le nom du compte dans `backend.tf`, et le suffixe dans `prod.tfvar
 
 ```bash
 ABO=$(az account show --query id -o tsv)
-az identity create -g rg-simplmarket-tfstate -n id-github-simplmarket
+az identity create -g rg-simplmarket-tfstate -n id-github-simplmarket --tags owner=<vous> project=simplmarket environment=prod
 SP=$(az identity show -g rg-simplmarket-tfstate -n id-github-simplmarket --query principalId -o tsv)
 for depot in "<compte>/Simplmarket" "<compte>/Simplmarket-infra"; do
   az identity federated-credential create -g rg-simplmarket-tfstate --identity-name id-github-simplmarket \
