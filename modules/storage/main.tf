@@ -93,10 +93,13 @@ resource "random_password" "postgres" {
 }
 
 resource "azurerm_postgresql_flexible_server" "principal" {
-  name                = "pg-${var.nom_projet}-${var.suffixe}"
+  # Hors de la région du VNet, la région entre dans le nom : après un échec de création, Azure garde un moment le
+  # nom réservé dans la première région et refuse de le réutiliser ailleurs.
+  name                = var.region_postgres == var.region ? "pg-${var.nom_projet}-${var.suffixe}" : "pg-${var.nom_projet}-${var.suffixe}-${var.region_postgres}"
   resource_group_name = var.groupe
-  location            = var.region
-  version             = "16"
+  # Peut différer de celle du VNet : le point de terminaison privé, lui, reste dans le sous-réseau des données.
+  location = var.region_postgres
+  version  = "16"
   # La plus petite taille : 1 vCPU partagé, 2 Go, 50 connexions.
   sku_name = "B_Standard_B1ms"
 

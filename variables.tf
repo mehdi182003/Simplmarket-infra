@@ -33,7 +33,19 @@ variable "suffixe" {
   }
 }
 
-# Azure for Students n'autorise que 5 régions, et ne propose pas les mêmes services dans chacune.
+# Azure for Students n'autorise que 5 régions (pas les mêmes selon l'abonnement), et ne propose pas les mêmes
+# services dans chacune.
+variable "region_alertes" {
+  description = "Région des alertes sur journaux, qui n'existent pas dans toutes les régions (ni en belgiumcentral)."
+  type        = string
+}
+
+variable "region_postgres" {
+  description = "Région de PostgreSQL, si la région de l'environnement manque de capacité. Vide : celle de l'environnement."
+  type        = string
+  default     = ""
+}
+
 variable "region" {
   description = "Région de l'environnement : la seule où l'abonnement a une petite VM AKS et une petite base."
   type        = string

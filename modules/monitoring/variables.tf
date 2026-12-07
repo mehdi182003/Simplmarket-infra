@@ -22,7 +22,6 @@ variable "domaine" {
 variable "region_alertes" {
   description = "Région des alertes sur journaux : belgiumcentral ne propose pas ce type de ressource."
   type        = string
-  default     = "francecentral"
 }
 
 variable "budget_mensuel" {
