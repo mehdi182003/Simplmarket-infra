@@ -2,7 +2,7 @@
 # uniquement avec une identité Entra ID autorisée, jamais avec une clé. Créé une fois à la main (README, étape 1).
 terraform {
   backend "azurerm" {
-    storage_account_name = "sttfsimplmarketwolxoj"
+    storage_account_name = "sttfsimplmarketxm8piq"
     container_name       = "tfstate"
     key                  = "prod.tfstate"
     use_azuread_auth     = true

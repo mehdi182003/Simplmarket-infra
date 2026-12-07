@@ -35,6 +35,7 @@ module "monitoring" {
   groupe         = azurerm_resource_group.principal.name
   groupe_id      = azurerm_resource_group.principal.id
   region         = var.region
+  region_alertes = var.region_alertes
   domaine        = local.domaine
   budget_mensuel = var.budget_mensuel
   email_alerte   = var.email_alerte
@@ -48,6 +49,7 @@ module "storage" {
   suffixe              = var.suffixe
   groupe               = azurerm_resource_group.principal.name
   region               = var.region
+  region_postgres      = coalesce(var.region_postgres, var.region)
   subnet_aks_id        = module.network.subnet_aks_id
   subnet_donnees_id    = module.network.subnet_donnees_id
   zone_dns_postgres_id = module.network.zone_dns_postgres_id

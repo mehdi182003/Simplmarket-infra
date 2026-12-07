@@ -14,6 +14,10 @@ variable "region" {
   type = string
 }
 
+variable "region_postgres" {
+  type = string
+}
+
 variable "subnet_aks_id" {
   type = string
 }
